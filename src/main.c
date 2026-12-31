@@ -49,66 +49,72 @@ volatile bool click_led_flash = false;
 volatile TickType_t click_led_flash_start = 0;
 
 
+
+void update_connection_led(void) {
 #ifdef CONFIG_LED
-  void update_connection_led(void) {
-
-      bool connected = ble_connected || tcp_connected;
-      gpio_set_level(LED_GPIO, connected ? 1 : 0);
-  }
+    bool connected = ble_connected || tcp_connected;
+    gpio_set_level(LED_GPIO, connected ? 0 : 1);
 #else
-  void update_connection_led(void) {
-    //   bool connected = ble_connected || tcp_connected;
+//   bool connected = ble_connected || tcp_connected;
 
-      if (led_strip == NULL) 
-          return;
-      if (ble_connected) {
-          // green MyWhoosh 
-          led_strip_set_pixel(led_strip, 0, 0, 20, 0);
-      } else {
-          if (tcp_connected) {
-              // only TCP
-              led_strip_set_pixel(led_strip, 0, 20, 0, 20);
-          } else {
-              // Red = no connection
-              led_strip_set_pixel(led_strip, 0, 20, 0, 0);
-        }
-      }
-      led_strip_refresh(led_strip);
-  }
-
-  static void init_status_led(void) {
-    
-      led_strip_config_t strip_config = {
-          .strip_gpio_num = LED_GPIO,
-          .max_leds = 1,
-          .led_model = LED_MODEL_WS2812,
-          .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
-          .flags.invert_out = false,
-      };
-
-      led_strip_rmt_config_t rmt_config = {
-          .clk_src = RMT_CLK_SRC_DEFAULT,
-          .resolution_hz = 10000000,
-          .mem_block_symbols = 64,
-          .flags.with_dma = false,
-      };
-
-      ESP_ERROR_CHECK(led_strip_new_rmt_device(
-          &strip_config,
-          &rmt_config,
-          &led_strip
-      ));
-
-      ESP_ERROR_CHECK(led_strip_clear(led_strip));
-
-      update_connection_led();
-  }
+    if (led_strip == NULL) 
+        return;
+    if (ble_connected) {
+        // green MyWhoosh 
+        led_strip_set_pixel(led_strip, 0, 0, 20, 0);
+    } else {
+        if (tcp_connected) {
+            // only TCP
+            led_strip_set_pixel(led_strip, 0, 20, 0, 20);
+        } else {
+            // Red = no connection
+            led_strip_set_pixel(led_strip, 0, 20, 0, 0);
+    }
+    }
+    led_strip_refresh(led_strip);
 #endif
+}
+
+static void init_status_led(void) {
+
+#ifdef CONFIG_LED
+    gpio_config_t led_io = {
+        .pin_bit_mask = (1ULL << LED_GPIO),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE
+    };
+    ESP_ERROR_CHECK(gpio_config(&led_io));
+    gpio_set_level(LED_GPIO, 1);
+#else    
+    led_strip_config_t strip_config = {
+        .strip_gpio_num = LED_GPIO,
+        .max_leds = 1,
+        .led_model = LED_MODEL_WS2812,
+        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
+        .flags.invert_out = false,
+    };
+    led_strip_rmt_config_t rmt_config = {
+        .clk_src = RMT_CLK_SRC_DEFAULT,
+        .resolution_hz = 10000000,
+        .mem_block_symbols = 64,
+        .flags.with_dma = false,
+    };
+    ESP_ERROR_CHECK(led_strip_new_rmt_device(
+        &strip_config,
+        &rmt_config,
+        &led_strip
+    ));
+    ESP_ERROR_CHECK(led_strip_clear(led_strip));
+#endif    
+    update_connection_led();
+}
 
 /* ------------------------------------------------------------------ */
 /* Status LED                                                          */
 /* ------------------------------------------------------------------ */
-#ifndef CONFIG_LED
+
 static void click_led_task(void *arg)
 {
     bool flashing = false;
@@ -117,19 +123,20 @@ static void click_led_task(void *arg)
         if (click_led_flash) {
             click_led_flash = false;
             flashing = true;
+#ifndef CONFIG_LED            
             led_strip_set_pixel(led_strip, 0, 0, 0, 30);
             led_strip_refresh(led_strip);
+#else
+            gpio_set_level(LED_GPIO, 1);
+#endif
         }
-        if (flashing &&
-            (xTaskGetTickCount() - click_led_flash_start) >=
-                pdMS_TO_TICKS(CLICK_FLASH_MS)) {
+        if (flashing && (xTaskGetTickCount() - click_led_flash_start) >= pdMS_TO_TICKS(CLICK_FLASH_MS)) {
             flashing = false;
             update_connection_led();
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
-#endif
 
 /* ------------------------------------------------------------------ */
 /* app_main                                                           */
@@ -178,20 +185,7 @@ void app_main(void) {
         .intr_type = GPIO_INTR_DISABLE
     };
     ESP_ERROR_CHECK(gpio_config(&io));
-#ifdef CONFIG_LED
-    gpio_config_t led_io = {
-        .pin_bit_mask = (1ULL << LED_GPIO),
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE
-    };
-    ESP_ERROR_CHECK(gpio_config(&led_io));
-    gpio_set_level(LED_GPIO, 0);
-#else
     init_status_led();
-#endif
-#ifndef CONFIG_LED
     if (xTaskCreate(
         click_led_task,
         "click_led",
@@ -201,7 +195,6 @@ void app_main(void) {
         NULL) != pdPASS) {
         ESP_LOGE(TAG, "[CLICK] LED task creation failed");
     }
-#endif
     ble_app_init();
     /*
      * Start the physical BOOT button task.
